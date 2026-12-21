@@ -1,12 +1,6 @@
-"""Live Streamlit web app for the BPAT 24-hour Grid Carbon Intensity Forecast.
+"""Streamlit dashboard for the BPAT electricity carbon-intensity forecast.
 
-Run locally:
-    streamlit run app.py
-
-Deploy free on Streamlit Community Cloud:
-    1. Push repo (including models/bpat_48h_forecaster.joblib) to GitHub
-    2. Go to https://share.streamlit.io -> New app -> select app.py
-    3. Add EIA_API_KEY = "your_key" under Advanced settings -> Secrets
+Run with ``streamlit run app.py`` and set EIA_API_KEY in .env or Streamlit secrets.
 """
 
 import os
@@ -22,53 +16,26 @@ from dotenv import load_dotenv
 
 from src.predict_live import build_features_48h, fetch_live_weather, fetch_recent_bpat
 
-MODEL_PATH = Path("models/bpat_48h_forecaster.joblib")
+MODEL_PATH = Path(__file__).parent / "models/bpat_48h_forecaster.joblib"
 PACIFIC = "America/Los_Angeles"
 
-st.set_page_config(
-    page_title="PNW Grid Cleanliness Forecast",
-    page_icon="⚡",
-    layout="wide",
-)
-
-# Subtle, theme-safe styling (works in both Streamlit light and dark mode)
+st.set_page_config(page_title="BPAT Carbon Forecast", page_icon="⚡", layout="centered")
 st.markdown(
     """
     <style>
-      .hero-card {
-        background: rgba(16, 185, 129, 0.10);
-        border: 1px solid rgba(16, 185, 129, 0.35);
-        border-radius: 14px;
-        padding: 1.25rem 1.5rem;
-        margin: 0.75rem 0 1.25rem 0;
-      }
-      .hero-label {
-        font-size: 0.85rem;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        opacity: 0.8;
-        margin-bottom: 0.25rem;
-      }
-      .hero-title {
-        font-size: 1.9rem;
-        font-weight: 700;
-        line-height: 1.2;
-        margin-bottom: 0.35rem;
-      }
-      .hero-sub {
-        font-size: 1.0rem;
-        opacity: 0.88;
-        margin: 0;
-      }
-      .scale-note {
-        font-size: 0.9rem;
-        opacity: 0.8;
-        margin-top: -0.25rem;
-        margin-bottom: 1rem;
-      }
-      [data-testid="stMetricValue"] {
-        font-size: 1.65rem;
-      }
+    .block-container { max-width: 850px; padding-top: 3rem; padding-bottom: 4rem; }
+    h1 { letter-spacing: -0.035em; }
+    .recommendation {
+        background: rgba(35, 130, 99, 0.09);
+        border: 1px solid rgba(35, 130, 99, 0.25);
+        border-radius: 12px;
+        padding: 1.35rem 1.5rem;
+        margin: 0.5rem 0 1.3rem;
+    }
+    .recommendation-label { font-size: 0.85rem; font-weight: 600; opacity: 0.8; }
+    .recommendation-time { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0.35rem 0; }
+    .recommendation-detail { font-size: 0.95rem; opacity: 0.85; }
+    [data-testid="stMetricValue"] { font-size: 1.6rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -76,31 +43,19 @@ st.markdown(
 
 
 def fmt_time(ts: pd.Timestamp) -> str:
-    """Format e.g. '2:00 AM' cleanly across macOS and Linux."""
     return ts.strftime("%I:%M %p").lstrip("0")
 
 
 def fmt_day_time(ts: pd.Timestamp) -> str:
-    """Format e.g. 'Mon 2:00 AM' cleanly across macOS and Linux."""
-    return f"{ts.strftime('%a')} {fmt_time(ts)}"
-
-
-def cleanliness_label(ci: float) -> str:
-    """Human-friendly rating based on BPAT 2024-2025 quartiles (44 / 74 gCO2/kWh)."""
-    if ci <= 45:
-        return "🟢 Very Clean"
-    if ci <= 74:
-        return "🟡 Typical"
-    return "🟠 Higher Carbon"
+    return f"{ts:%a, %b} {ts.day}, {fmt_time(ts)}"
 
 
 def get_api_key() -> str | None:
-    """Read EIA_API_KEY from Streamlit Secrets (cloud) or .env (local)."""
     try:
         key = st.secrets.get("EIA_API_KEY")
         if key:
             return key
-    except Exception:
+    except (FileNotFoundError, KeyError):
         pass
     load_dotenv()
     return os.getenv("EIA_API_KEY")
@@ -108,296 +63,126 @@ def get_api_key() -> str | None:
 
 @st.cache_resource
 def load_model() -> dict:
-    """Load the saved >=48h-lag model artifact once per server process."""
     return joblib.load(MODEL_PATH)
 
 
-@st.cache_data(ttl=3600, show_spinner="Fetching live grid & weather data...")
+@st.cache_data(ttl=3600, show_spinner=False)
 def get_live_inputs(_api_key: str, run_hour_iso: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Cache live API calls for 1 hour so visitors get fast loads."""
-    now_utc = pd.Timestamp(run_hour_iso)
-    live_grid = fetch_recent_bpat(_api_key, now_utc - timedelta(days=10), now_utc)
-    live_weather = fetch_live_weather()
-    return live_grid, live_weather
+    now = pd.Timestamp(run_hour_iso)
+    return fetch_recent_bpat(_api_key, now - timedelta(days=10), now), fetch_live_weather()
 
 
 def main() -> None:
-    st.title("⚡ Pacific Northwest Grid Cleanliness")
-    st.caption(
-        "24-hour-ahead electricity cleanliness forecast for the **Bonneville Power Administration (`BPAT`)** "
-        "— lower numbers mean cleaner power (less CO₂ per kWh)."
+    st.title("When is electricity cleaner?")
+    st.write(
+        "A 24-hour carbon intensity forecast for the Bonneville Power Administration "
+        "(BPAT) grid in the Pacific Northwest. Lower values mean less carbon per unit of electricity."
     )
 
     api_key = get_api_key()
     if not api_key or api_key == "your_key_here":
-        st.error(
-            "Missing `EIA_API_KEY`. Locally, add it to `.env`. "
-            "On Streamlit Cloud, add `EIA_API_KEY = \"...\"` in **App Settings → Secrets**."
-        )
+        st.error("Add `EIA_API_KEY` to your local `.env` file or Streamlit app secrets to load the forecast.")
         st.stop()
-
     if not MODEL_PATH.exists():
-        st.error(
-            f"`{MODEL_PATH}` not found. Run `python -m src.save_deploy_model` first "
-            "and commit the saved model file."
-        )
+        st.error("The forecast model is missing. Run `python -m src.save_deploy_model` to create it.")
         st.stop()
 
-    artifact = load_model()
-    q_models = artifact["quantile_models"]
-    feature_cols = artifact["feature_cols"]
+    with st.spinner("Loading the latest grid and weather data…"):
+        try:
+            artifact = load_model()
+            now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+            hours = pd.date_range(start=now + timedelta(hours=1), periods=24, freq="h", tz="UTC")
+            grid, weather = get_live_inputs(api_key, now.isoformat())
+            features = build_features_48h(grid, weather).reindex(hours)[artifact["feature_cols"]]
+            missing = int(features.isna().sum().sum())
+            if missing:
+                features = features.ffill().bfill()
+            if features.isna().any().any() or grid.empty:
+                raise ValueError("Some required grid or weather inputs are unavailable.")
+            models = artifact["quantile_models"]
+            median = features["ci_lag_48"] + models[0.5].predict(features)
+            low = np.minimum(features["ci_lag_48"] + models[0.1].predict(features), median)
+            high = np.maximum(features["ci_lag_48"] + models[0.9].predict(features), median)
+            if not np.isfinite(np.asarray([median, low, high])).all():
+                raise ValueError("The model returned an incomplete forecast.")
+        except Exception as exc:
+            st.error("The forecast is temporarily unavailable. Please try again later.")
+            with st.expander("Technical details"):
+                st.code(f"{type(exc).__name__}: {exc}")
+            if st.button("Try again"):
+                st.cache_data.clear()
+                st.rerun()
+            st.stop()
 
-    # Sidebar
-    with st.sidebar:
-        st.header("⏱️ Task Scheduler")
-        window_hours = st.slider(
-            "How long is your task? (hours)",
-            min_value=1,
-            max_value=6,
-            value=3,
-            help="EV charging, dishwasher, laundry, or running an ML training job.",
-        )
-        st.caption(
-            "Tip: drag the slider to highlight the cleanest consecutive block of time."
-        )
-        if st.button("🔄 Refresh live forecast", use_container_width=True):
-            st.cache_data.clear()
-        st.markdown("---")
-        st.markdown(
-            "**How to read the numbers**\n"
-            "- 🟢 **Under 45 gCO₂/kWh:** Very clean (high hydro/wind)\n"
-            "- 🟡 **45–74 gCO₂/kWh:** Typical for PNW\n"
-            "- 🟠 **Over 74 gCO₂/kWh:** Higher carbon (dry / calm wind)\n\n"
-            "*For context: the US grid averages roughly ~380 gCO₂/kWh.*"
-        )
-        st.markdown("---")
-        st.caption(
-            f"Model trained through `{artifact['trained_through'][:10]}`  \n"
-            "Data: EIA API v2 (`BPAT`) · Open-Meteo"
-        )
+    if missing:
+        st.warning("Some recent inputs were missing, so nearby values were used. Treat this forecast with extra caution.")
 
-    now_utc = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    next_24h = pd.date_range(start=now_utc + timedelta(hours=1), periods=24, freq="h", tz="UTC")
-
-    live_grid, live_weather = get_live_inputs(api_key, now_utc.isoformat())
-    live_feat = build_features_48h(live_grid, live_weather)
-    X_live = live_feat.reindex(next_24h)[feature_cols]
-
-    missing_count = int(X_live.isna().sum().sum())
-    if missing_count > 0:
-        st.warning(
-            f"Filled {missing_count} missing live input value(s) (temporary EIA gap) to keep the forecast running."
-        )
-        X_live = X_live.ffill().bfill()
-
-    p50 = X_live["ci_lag_48"] + q_models[0.5].predict(X_live)
-    p10 = np.minimum(X_live["ci_lag_48"] + q_models[0.1].predict(X_live), p50)
-    p90 = np.maximum(X_live["ci_lag_48"] + q_models[0.9].predict(X_live), p50)
-
-    # Convert to naive Pacific timestamps so Altair displays exact PT in every browser
-    pt_index = next_24h.tz_convert(PACIFIC).tz_localize(None)
-    plot_df = pd.DataFrame(
-        {
-            "time": pt_index,
-            "label_time": [fmt_day_time(t) for t in pt_index],
-            "wind_kmh": X_live["gorge_wind_speed_100m"].values,
-            "p10": p10.values,
-            "p50": p50.values,
-            "p90": p90.values,
-        }
-    )
-    plot_df["status"] = plot_df["p50"].apply(cleanliness_label)
-
-    # Best consecutive N-hour window
-    roll = plot_df["p50"].rolling(window_hours).mean()
-    best_idx = int(roll.idxmin())
-    start_idx = best_idx - (window_hours - 1)
-    best_start_ts = plot_df.loc[start_idx, "time"]
-    best_end_ts = plot_df.loc[best_idx, "time"] + timedelta(hours=1)
-    best_avg = float(roll.loc[best_idx])
-    overall_avg = float(plot_df["p50"].mean())
-    pct_cleaner = (overall_avg - best_avg) / overall_avg * 100
-    best_wind_avg = float(plot_df.loc[start_idx:best_idx, "wind_kmh"].mean())
-
-    latest_eia_pt = live_grid.index.max().tz_convert(PACIFIC)
-    lag_hours = (
-        datetime.now(timezone.utc) - live_grid.index.max().to_pydatetime()
-    ).total_seconds() / 3600
-
-    # Plain-English Hero Recommendation Banner
-    if best_start_ts.date() == best_end_ts.date():
-        window_text = f"{best_start_ts:%a %b %d}, {fmt_time(best_start_ts)} – {fmt_time(best_end_ts)} PT"
+    duration = st.slider("How long do you need?", 1, 6, 3, format="%d hours", help="Choose a consecutive window for a flexible task, such as charging or laundry.")
+    pt = hours.tz_convert(PACIFIC)
+    forecast = pd.DataFrame({"time": hours, "forecast": np.asarray(median), "low": np.asarray(low), "high": np.asarray(high)})
+    forecast["label"] = [f"{fmt_day_time(t)} {t:%Z}" for t in pt]
+    rolling = forecast["forecast"].rolling(duration).mean()
+    end_index = int(rolling.idxmin())
+    start_index = end_index - duration + 1
+    start = pt[start_index]
+    end = (hours[end_index] + pd.Timedelta(hours=1)).tz_convert(PACIFIC)
+    average = float(forecast["forecast"].mean())
+    best = float(rolling.iloc[end_index])
+    end_text = fmt_time(end) if start.date() == end.date() else fmt_day_time(end)
+    if start.tzname() != end.tzname():
+        window = f"{fmt_day_time(start)} {start:%Z} – {end_text} {end:%Z}"
     else:
-        window_text = f"{fmt_day_time(best_start_ts)} – {fmt_day_time(best_end_ts)} PT"
+        window = f"{fmt_day_time(start)} – {end_text} {end:%Z}"
 
     st.markdown(
-        f"""
-        <div class="hero-card">
-          <div class="hero-label">Best {window_hours}-hour window to use electricity</div>
-          <div class="hero-title">{window_text}</div>
-          <p class="hero-sub">
-            Forecast average: <strong>{best_avg:.0f} gCO₂/kWh</strong>
-            (<strong>{pct_cleaner:.0f}% cleaner</strong> than the 24h average of {overall_avg:.0f} gCO₂/kWh)
-            · Expected Gorge wind: <strong>{best_wind_avg:.0f} km/h</strong>
-          </p>
-        </div>
-        """,
+        f'<div class="recommendation"><div class="recommendation-label">'
+        f'BEST {duration}-HOUR WINDOW</div><div class="recommendation-time">{window}</div>'
+        f'<div class="recommendation-detail">Forecast average: <strong>{best:.0f} gCO₂e/kWh</strong>'
+        f' · Next 24-hour average: {average:.0f} gCO₂e/kWh</div></div>',
         unsafe_allow_html=True,
     )
+    st.caption("The recommended window has the lowest average forecast intensity among consecutive hours in the next 24 hours.")
 
-    # Compact KPI row (short text so nothing truncates!)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Overall Rating", cleanliness_label(overall_avg))
-    c2.metric("24h Average", f"{overall_avg:.1f} g/kWh")
-    c3.metric("Cleanest Hour", fmt_time(plot_df.loc[int(plot_df["p50"].idxmin()), "time"]),
-              f"{plot_df['p50'].min():.1f} g/kWh", delta_color="off")
-    c4.metric("Grid Data Age", f"{lag_hours:.1f}h ago", f"EIA: {latest_eia_pt:%b %d, %I %p}", delta_color="off")
-
-    st.markdown("")
-
-    # Main interactive Altair chart
-    st.subheader("Next 24 Hours — Expected Cleanliness")
-    st.markdown(
-        '<div class="scale-note">'
-        "Lower is cleaner · Green line = best guess · Shaded green = 80% likely range · "
-        "Gold highlight = recommended window · Hover any hour for details"
-        "</div>",
-        unsafe_allow_html=True,
+    st.subheader("The next 24 hours")
+    st.caption("Lower is cleaner. The shaded range shows model uncertainty; actual values can fall outside it. Times are Pacific.")
+    # Display Pacific wall times and include the timezone in each tooltip.
+    chart_data = forecast.copy()
+    chart_data["plot_time"] = pt.tz_localize(None)
+    band = alt.Chart(chart_data).mark_area(color="#33866c", opacity=0.16).encode(
+        x=alt.X("plot_time:T", title=None, axis=alt.Axis(format="%a %I %p", labelAngle=-30, tickCount=8)),
+        y=alt.Y("low:Q", title="gCO₂e / kWh", scale=alt.Scale(zero=False)), y2="high:Q",
     )
-
-    y_min = max(0, float(plot_df["p10"].min()) - 6)
-    y_max = float(plot_df["p90"].max()) + 6
-
-    highlight_df = pd.DataFrame([{"start": best_start_ts, "end": best_end_ts}])
-    avg_df = pd.DataFrame([{"avg": overall_avg, "label": f"24h avg ({overall_avg:.0f} g)"}])
-
-    x_axis = alt.X(
-        "time:T",
-        title=None,
-        axis=alt.Axis(format="%a %-I %p", labelAngle=-25, tickCount=12),
+    line = alt.Chart(chart_data).mark_line(color="#278264", strokeWidth=3, point=True).encode(
+        x="plot_time:T", y="forecast:Q",
+        tooltip=[alt.Tooltip("label:N", title="Pacific time"), alt.Tooltip("forecast:Q", title="Forecast (gCO₂e/kWh)", format=".1f"),
+                 alt.Tooltip("low:Q", title="Lower estimate", format=".1f"), alt.Tooltip("high:Q", title="Upper estimate", format=".1f")],
     )
+    st.altair_chart((band + line).properties(height=300), use_container_width=True)
 
-    window_band = (
-        alt.Chart(highlight_df)
-        .mark_rect(color="#f59e0b", opacity=0.18)
-        .encode(x="start:T", x2="end:T")
-    )
+    with st.expander("See hourly forecast"):
+        table = forecast[["label", "forecast", "low", "high"]].copy()
+        table.columns = ["Pacific time", "Forecast (gCO₂e/kWh)", "Lower estimate", "Upper estimate"]
+        st.dataframe(table.round(1), hide_index=True, use_container_width=True)
 
-    uncertainty_band = (
-        alt.Chart(plot_df)
-        .mark_area(color="#10b981", opacity=0.22)
-        .encode(
-            x=x_axis,
-            y=alt.Y("p10:Q", scale=alt.Scale(domain=[y_min, y_max]), title="gCO₂ / kWh  (lower = cleaner)"),
-            y2="p90:Q",
+    latest = grid.index.max().tz_convert(PACIFIC)
+    age = (datetime.now(timezone.utc) - grid.index.max().to_pydatetime()).total_seconds() / 3600
+    st.caption(f"Latest grid data: {fmt_day_time(latest)} {latest:%Z} ({max(age, 0):.0f} hours ago) · Weather: Open-Meteo · Grid data: EIA")
+    if st.button("Refresh forecast"):
+        st.cache_data.clear()
+        st.rerun()
+
+    with st.expander("About this forecast"):
+        st.markdown(
+            "This forecast estimates **average generation carbon intensity** for the BPAT balancing authority, "
+            "using historical grid data and weather forecasts. It does not measure the emissions caused by "
+            "a specific appliance or represent every electricity provider in the region.\n\n"
+            "The line is the model’s median estimate. The shaded range runs from its 10th to 90th percentile "
+            "estimates; it is not a guarantee. In the July–December 2025 test, the range contained about 72% "
+            "of observations, and the median forecast had an average absolute error of 7.46 gCO₂e/kWh.\n\n"
+            "Grid readings can arrive with a delay, so the model uses data at least 48 hours old. "
+            "Carbon intensity uses lifecycle emissions factors."
         )
-    )
-
-    avg_line = (
-        alt.Chart(avg_df)
-        .mark_rule(color="#9ca3af", strokeDash=[5, 5], strokeWidth=1.5)
-        .encode(y="avg:Q")
-    )
-
-    forecast_line = (
-        alt.Chart(plot_df)
-        .mark_line(color="#10b981", strokeWidth=3, point=alt.OverlayMarkDef(color="#10b981", size=55))
-        .encode(
-            x=x_axis,
-            y=alt.Y("p50:Q", scale=alt.Scale(domain=[y_min, y_max])),
-            tooltip=[
-                alt.Tooltip("label_time:N", title="Time (PT)"),
-                alt.Tooltip("status:N", title="Rating"),
-                alt.Tooltip("p50:Q", title="Forecast (g/kWh)", format=".1f"),
-                alt.Tooltip("p10:Q", title="Low est (p10)", format=".1f"),
-                alt.Tooltip("p90:Q", title="High est (p90)", format=".1f"),
-                alt.Tooltip("wind_kmh:Q", title="Gorge Wind (km/h)", format=".1f"),
-            ],
-        )
-    )
-
-    main_chart = (window_band + uncertainty_band + avg_line + forecast_line).properties(height=340)
-    st.altair_chart(main_chart, use_container_width=True)
-
-    # Secondary wind chart (shows WHY the forecast moves!)
-    st.subheader("Why It Moves — Columbia River Gorge Wind (100m)")
-    st.caption(
-        "Higher wind speed at turbine height generates more zero-carbon power — which usually pushes emissions down."
-    )
-    wind_chart = (
-        alt.Chart(plot_df)
-        .mark_area(
-            line={"color": "#3b82f6", "strokeWidth": 2},
-            color=alt.Gradient(
-                gradient="linear",
-                stops=[
-                    alt.GradientStop(color="rgba(59,130,246,0.35)", offset=0),
-                    alt.GradientStop(color="rgba(59,130,246,0.03)", offset=1),
-                ],
-                x1=1, x2=1, y1=0, y2=1,
-            ),
-        )
-        .encode(
-            x=x_axis,
-            y=alt.Y("wind_kmh:Q", title="Wind speed (km/h)"),
-            tooltip=[
-                alt.Tooltip("label_time:N", title="Time (PT)"),
-                alt.Tooltip("wind_kmh:Q", title="100m Wind (km/h)", format=".1f"),
-                alt.Tooltip("p50:Q", title="Forecast CI (g/kWh)", format=".1f"),
-            ],
-        )
-        .properties(height=180)
-    )
-    st.altair_chart(wind_chart, use_container_width=True)
-
-    # Details tabs
-    tab_table, tab_details = st.tabs(["📋 Hour-by-Hour Breakdown", "🔬 How This Model Works"])
-    with tab_table:
-        display_df = plot_df[["label_time", "status", "p50", "p10", "p90", "wind_kmh"]].copy()
-        display_df.columns = [
-            "Time (PT)",
-            "Rating",
-            "Forecast (g/kWh)",
-            "Low (p10)",
-            "High (p90)",
-            "Gorge Wind (km/h)",
-        ]
-        st.dataframe(
-            display_df.round(1),
-            hide_index=True,
-            use_container_width=True,
-        )
-
-    with tab_details:
-        col_a, col_b = st.columns(2)
-        with col_a:
-            st.markdown("#### Held-Out Test Accuracy (`2025-07` → `2025-12`)")
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Model (`>=48h` lag)": "Baseline (copy 48h ago)", "MAE": 9.32, "RMSE": 13.19},
-                        {"Model (`>=48h` lag)": "Ridge Regression", "MAE": 7.69, "RMSE": 10.45},
-                        {"Model (`>=48h` lag)": "HGB Δ (RMSE loss)", "MAE": 7.64, "RMSE": 10.51},
-                        {"Model (`>=48h` lag)": "HGB Δ (p50 median) ★", "MAE": 7.46, "RMSE": 10.87},
-                        {"Model (`>=48h` lag)": "Ensemble (Ridge+HGB Δ)", "MAE": 7.52, "RMSE": 10.31},
-                    ]
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
-            st.caption("Lower MAE/RMSE is better. Units: gCO₂eq/kWh.")
-        with col_b:
-            st.markdown("#### Key Engineering Decisions")
-            st.markdown(
-                "- **Leak-free validation:** strict chronological split (trained on 18 months of past data, tested on 6 unseen future months).\n"
-                "- **Real-world latency fix:** live EIA-930 data lags ~20h behind real time, so production features use **`>=48h` lags** (never unavailable inputs).\n"
-                "- **24h vs. 48h tradeoff:** ideal 24h-lag model hits **MAE 5.39** vs. 6.53 baseline (**-17.5%**, 77.2% interval coverage); "
-                "deployable 48h-lag hits **MAE 7.46** vs. 9.32 baseline (**-20.0% MAE / -21.8% RMSE**).\n"
-                "- **Physics features:** Columbia Gorge 100m hub-height wind, wind³, Cascade pressure gradient (`Seattle − Gorge`), and 24h weather deltas."
-            )
-            st.caption(
-                "Uses IPCC AR5 median lifecycle emission factors (average, not marginal, carbon intensity)."
-            )
+        st.caption(f"Model trained through {str(artifact.get('trained_through', 'unknown'))[:10]}.")
 
 
 if __name__ == "__main__":
