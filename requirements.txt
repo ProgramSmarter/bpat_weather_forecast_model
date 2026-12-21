@@ -1,0 +1,12 @@
+# Core data & API tools
+requests>=2.32
+python-dotenv>=1.0
+pandas>=2.2
+pyarrow>=17.0
+matplotlib>=3.9
+
+# Notebooks (for exploration & learning)
+jupyter>=1.1
+
+# ML (we'll add lightgbm / torch as we reach those steps)
+scikit-learn>=1.5

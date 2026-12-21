@@ -1,0 +1,32 @@
+{
+  "test_start": "2025-07-01",
+  "results": [
+    {
+      "model": "Baseline (ci_lag_24)",
+      "mae": 6.526,
+      "rmse": 9.906
+    },
+    {
+      "model": "Ridge (alpha=1)",
+      "mae": 5.667,
+      "rmse": 8.167
+    },
+    {
+      "model": "HGB Delta (RMSE loss)",
+      "mae": 5.712,
+      "rmse": 8.145
+    },
+    {
+      "model": "HGB Delta (p50 median)",
+      "mae": 5.393,
+      "rmse": 8.299
+    },
+    {
+      "model": "Ensemble (50/50 Ridge+HGB)",
+      "mae": 5.567,
+      "rmse": 8.052
+    }
+  ],
+  "interval_coverage_80": 0.772,
+  "interval_avg_width": 15.62
+}
