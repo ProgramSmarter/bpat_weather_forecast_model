@@ -10,3 +10,7 @@ jupyter>=1.1
 
 # ML (we'll add lightgbm / torch as we reach those steps)
 scikit-learn>=1.5
+joblib>=1.4
+
+# Live web app
+streamlit>=1.40
