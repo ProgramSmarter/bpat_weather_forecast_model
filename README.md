@@ -1,5 +1,7 @@
 # PNW Grid Carbon Forecast (`BPAT`)
 
+Live link: https://bpatweatherforecast.streamlit.app/
+
 Forecasting **24-hour-ahead hourly carbon intensity** ($\text{gCO}_2\text{eq/kWh}$) — with **calibrated 80% uncertainty intervals** — for the **Bonneville Power Administration (`BPAT`)** balancing authority in the Pacific Northwest.
 
 ---
